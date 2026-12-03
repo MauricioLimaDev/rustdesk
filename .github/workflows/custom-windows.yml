@@ -90,6 +90,8 @@ jobs:
           ATUALIZADOR_MODO: ${{ env.CANAL == 'cliente' && 'schtasks' || 'powershell' }}
           RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
           RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+          # Senha predefinida só no cliente (só recebe acesso); a Equipe não recebe.
+          SENHA_PREDEFINIDA: ${{ inputs.conn_type == 'incoming' && secrets.SENHA_PREDEFINIDA || '' }}
           API_SERVER: ${{ secrets.API_SERVER }}
         run: |
           pip3 install pillow

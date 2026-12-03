@@ -9,8 +9,11 @@ Lê do ambiente:
 gera os .ico/.png do Windows e da interface. Se existir custom/logo.png,
 ele aparece no topo da tela inicial (máx. 300x60 na tela).
 """
+import base64
+import hashlib
 import os
 import re
+import secrets
 import shutil
 import sys
 from pathlib import Path
@@ -63,12 +66,32 @@ def main():
              f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{rs_str(server)}"];')
     sub_once(cfg, r'^pub const RS_PUB_KEY: &str = ".*";',
              f'pub const RS_PUB_KEY: &str = "{rs_str(key)}";')
+    hard = []
     if conn_type:
         # incoming = só recebe acesso (cliente); outgoing = só conecta (equipe)
+        hard.append(("conn-type", conn_type))
+
+    senha = os.environ.get("SENHA_PREDEFINIDA", "")
+    if senha:
+        # Senha predefinida (só no Cliente): vale junto com a senha temporária.
+        # Vai só o hash com salt aleatório (formato "00" + base64(sha256(senha+salt))
+        # de hbb_common/config/permanent_password.rs), nunca a senha em texto.
+        if conn_type != "incoming":
+            fail("SENHA_PREDEFINIDA só pode ser usada no cliente (CONN_TYPE=incoming).")
+        if len(senha) < 8:
+            fail("SENHA_PREDEFINIDA muito curta (mínimo 8 caracteres).")
+        salt = secrets.token_hex(16)
+        h1 = hashlib.sha256((senha + salt).encode("utf-8")).digest()
+        hard.append(("password", "00" + base64.b64encode(h1).decode("ascii")))
+        hard.append(("salt", salt))
+        print("Senha predefinida embutida (hash com salt).")
+
+    if hard:
+        itens = ", ".join(f'("{k}".to_owned(), "{rs_str(v)}".to_owned())' for k, v in hard)
         sub_once(cfg,
                  r'pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default\(\);',
                  'pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = '
-                 f'RwLock::new(HashMap::from([("conn-type".to_owned(), "{conn_type}".to_owned())]));')
+                 f'RwLock::new(HashMap::from([{itens}]));')
 
     api_server = os.environ.get("API_SERVER", "").strip().rstrip("/")
     if api_server:

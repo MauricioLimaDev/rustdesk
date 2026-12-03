@@ -59,6 +59,7 @@ jobs:
           ATUALIZADOR_MODO: schtasks
           RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
           RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+          SENHA_PREDEFINIDA: ${{ secrets.SENHA_PREDEFINIDA }}
           API_SERVER: ${{ secrets.API_SERVER }}
         run: |
           pip3 install pillow
