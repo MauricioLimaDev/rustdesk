@@ -1,0 +1,220 @@
+// Envio dos logs da Equipe para a API (tela "Diagnóstico" do painel).
+//
+// - Automático: 2 minutos depois de abrir a Equipe e depois a cada hora.
+// - Manual: botão "Enviar logs agora" na aba Logs.
+// - Só envia o que ainda não foi enviado: guarda, por arquivo, até que byte já foi
+//   (diag-envio.json na pasta de logs). Arquivo novo vai inteiro, com limite.
+// - Precisa do login da Equipe na API (access_token). Sem login, não envia nada.
+use hbb_common::{config::LocalConfig, log};
+use serde_json::{json, Map, Value};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, SystemTime},
+};
+
+const INTERVALO: Duration = Duration::from_secs(60 * 60);
+const ESPERA_INICIAL: Duration = Duration::from_secs(120);
+const MAX_POR_ARQUIVO: u64 = 1024 * 1024;
+const MAX_TOTAL: usize = 6 * 1024 * 1024;
+// Na primeira vez (sem histórico), só arquivos mexidos nos últimos dias.
+const DIAS_PRIMEIRO_ENVIO: u64 = 3;
+const ARQUIVO_ESTADO: &str = "diag-envio.json";
+
+static INICIADO: AtomicBool = AtomicBool::new(false);
+static TRAVA: Mutex<()> = Mutex::new(());
+
+pub fn iniciar() {
+    if INICIADO.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(ESPERA_INICIAL);
+        loop {
+            let r = enviar("automatico");
+            log::info!("Diag: envio automático: {}", r);
+            std::thread::sleep(INTERVALO);
+        }
+    });
+}
+
+/// Data/hora do último envio com sucesso (texto para a tela) ou vazio.
+pub fn ultimo_envio() -> String {
+    ler_estado()
+        .get("ultimo")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn pasta() -> PathBuf {
+    PathBuf::from(crate::ui_interface::pasta_de_logs())
+}
+
+fn ler_estado() -> Map<String, Value> {
+    std::fs::read_to_string(pasta().join(ARQUIVO_ESTADO))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn gravar_estado(estado: &Map<String, Value>) {
+    if let Ok(s) = serde_json::to_string(estado) {
+        std::fs::write(pasta().join(ARQUIVO_ESTADO), s).ok();
+    }
+}
+
+fn listar_logs(dir: &Path, saida: &mut Vec<(PathBuf, u64, SystemTime)>) {
+    let Ok(itens) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in itens.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            listar_logs(&p, saida);
+        } else if p.extension().map(|x| x == "log").unwrap_or(false) {
+            if let Ok(m) = e.metadata() {
+                saida.push((p, m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            }
+        }
+    }
+}
+
+fn ler_trecho(p: &Path, inicio: u64, fim: u64) -> String {
+    let mut buf = Vec::new();
+    if let Ok(mut f) = std::fs::File::open(p) {
+        if f.seek(SeekFrom::Start(inicio)).is_ok() {
+            let _ = f.take(fim.saturating_sub(inicio)).read_to_end(&mut buf);
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// Junta o que falta enviar e manda para a API. Devolve uma mensagem para a tela/log.
+pub fn enviar(motivo: &str) -> String {
+    let _trava = match TRAVA.try_lock() {
+        Ok(t) => t,
+        Err(_) => return "Já existe um envio em andamento.".to_owned(),
+    };
+    let token = LocalConfig::get_option("access_token");
+    if token.is_empty() {
+        return "Faça login na conta da Equipe para enviar os logs.".to_owned();
+    }
+    let raiz = pasta();
+    let mut estado = ler_estado();
+    let mut enviados = estado
+        .get("arquivos")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let primeiro = enviados.is_empty();
+    let mut logs = Vec::new();
+    listar_logs(&raiz, &mut logs);
+    logs.sort_by(|a, b| a.2.cmp(&b.2));
+
+    // Rotação: o _rCURRENT.log vira _r<data>.log e começa vazio. Se o CURRENT encolheu,
+    // o arquivo novo mais recente da mesma pasta é o antigo CURRENT: herda o que já foi.
+    for (p, tam, _) in logs.iter() {
+        let chave = p.to_string_lossy().to_string();
+        if !chave.ends_with("_rCURRENT.log") {
+            continue;
+        }
+        let ja = enviados.get(&chave).and_then(|v| v.as_u64()).unwrap_or(0);
+        if *tam < ja {
+            let dir = p.parent().map(|d| d.to_path_buf());
+            if let Some((rot, rot_tam, _)) = logs
+                .iter()
+                .filter(|(q, _, _)| {
+                    q.parent().map(|d| d.to_path_buf()) == dir
+                        && !enviados.contains_key(&q.to_string_lossy().to_string())
+                        && !q.to_string_lossy().ends_with("_rCURRENT.log")
+                })
+                .max_by(|a, b| a.0.cmp(&b.0))
+            {
+                enviados.insert(rot.to_string_lossy().to_string(), json!(ja.min(*rot_tam)));
+            }
+            enviados.insert(chave, json!(0u64));
+        }
+    }
+
+    let limite_primeiro =
+        SystemTime::now() - Duration::from_secs(DIAS_PRIMEIRO_ENVIO * 24 * 60 * 60);
+    let mut arquivos = Vec::new();
+    let mut total = 0usize;
+    let mut novos = Map::new();
+    // Mais recentes primeiro, para caber o que importa dentro do limite total.
+    for (p, tam, modif) in logs.iter().rev() {
+        let chave = p.to_string_lossy().to_string();
+        let ja = enviados.get(&chave).and_then(|v| v.as_u64()).unwrap_or(0);
+        if primeiro && *modif < limite_primeiro {
+            novos.insert(chave, json!(*tam));
+            continue;
+        }
+        if *tam <= ja {
+            novos.insert(chave, json!(*tam));
+            continue;
+        }
+        let mut inicio = ja;
+        if tam - inicio > MAX_POR_ARQUIVO {
+            inicio = tam - MAX_POR_ARQUIVO;
+        }
+        if total >= MAX_TOTAL {
+            // Fica para o próximo envio.
+            novos.insert(chave, json!(ja));
+            continue;
+        }
+        let conteudo = ler_trecho(p, inicio, *tam);
+        total += conteudo.len();
+        let nome = p
+            .strip_prefix(&raiz)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/");
+        arquivos.push(json!({ "nome": nome, "inicio": inicio, "conteudo": conteudo }));
+        novos.insert(chave, json!(*tam));
+    }
+    let qtd = arquivos.len();
+    if arquivos.is_empty() && motivo != "manual" {
+        return "Nada novo para enviar.".to_owned();
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let id = crate::ipc::get_id();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let id = hbb_common::config::Config::get_id();
+    let corpo = json!({
+        "id": id,
+        "maquina": crate::common::hostname(),
+        "versao": crate::VERSION,
+        "plataforma": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "motivo": motivo,
+        "arquivos": arquivos,
+    });
+    let url = crate::ui_interface::get_api_server() + "/api/diag/logs";
+    let header = "Authorization: Bearer ".to_owned() + &token;
+    match crate::post_request_sync(url, corpo.to_string(), &header) {
+        Ok(texto) => {
+            let r: Value = serde_json::from_str(&texto).unwrap_or(Value::Null);
+            if r["result"].as_str() == Some("ok") {
+                let agora = hbb_common::chrono::Local::now()
+                    .format("%d/%m/%Y %H:%M")
+                    .to_string();
+                estado.insert("arquivos".to_owned(), Value::Object(novos));
+                estado.insert("ultimo".to_owned(), json!(agora));
+                gravar_estado(&estado);
+                format!(
+                    "Logs enviados ({} arquivo(s), {} KB).",
+                    qtd,
+                    (total + 1023) / 1024
+                )
+            } else {
+                let erro = r["error"].as_str().unwrap_or(&texto).to_owned();
+                format!("A API recusou o envio: {}", erro)
+            }
+        }
+        Err(e) => format!("Falha ao enviar: {}", e),
+    }
+}

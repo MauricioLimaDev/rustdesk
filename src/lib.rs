@@ -45,6 +45,8 @@ pub mod flutter_ffi;
 mod gravacoes;
 #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
 mod padroes_sessao;
+#[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+mod diag_logs;
 #[cfg(windows)]
 mod servico;
 use common::*;

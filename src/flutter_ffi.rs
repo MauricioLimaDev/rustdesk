@@ -1434,6 +1434,28 @@ pub fn main_iniciar_gravacoes() {
     crate::gravacoes::iniciar();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::padroes_sessao::aplicar_uma_vez();
+    // Envio automático dos logs para a API (tela Diagnóstico). Só a Equipe:
+    // o Cliente não tem login na API.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if !hbb_common::config::is_incoming_only() {
+        crate::diag_logs::iniciar();
+    }
+}
+
+/// Botão "Enviar logs agora" (aba Logs). Devolve a mensagem para mostrar na tela.
+pub fn main_enviar_logs_diag() -> String {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return crate::diag_logs::enviar("manual");
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    String::new()
+}
+
+/// Data/hora do último envio de logs com sucesso, ou vazio.
+pub fn main_diag_ultimo_envio() -> SyncReturn<String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return SyncReturn(crate::diag_logs::ultimo_envio());
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    SyncReturn(String::new())
 }
 
 /// true se o ffmpeg foi instalado junto (sem ele não há recompactação).

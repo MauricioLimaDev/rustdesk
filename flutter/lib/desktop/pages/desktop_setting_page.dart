@@ -2712,11 +2712,14 @@ class _Logs extends StatefulWidget {
 class _LogsState extends State<_Logs> {
   final _dir = ''.obs;
   final _limpando = false.obs;
+  final _enviando = false.obs;
+  final _ultimo = ''.obs;
 
   @override
   void initState() {
     super.initState();
     bind.mainGetLogDir().then((v) => _dir.value = v);
+    if (!bind.isIncomingOnly()) _ultimo.value = bind.mainDiagUltimoEnvio();
   }
 
   @override
@@ -2746,6 +2749,22 @@ class _LogsState extends State<_Logs> {
             }, enabled: !_limpando.value)),
         Text(translate('clear_logs_tip'))
             .marginOnly(left: _kContentHMargin, top: 8, bottom: 12),
+        // Appelsoft: envio dos logs para o painel (Diagnóstico). Só na Equipe.
+        if (!bind.isIncomingOnly()) ...[
+          Obx(() => _Button('enviar_logs_diag', () async {
+                _enviando.value = true;
+                try {
+                  final msg = await bind.mainEnviarLogsDiag();
+                  _ultimo.value = bind.mainDiagUltimoEnvio();
+                  showToast(msg);
+                } finally {
+                  _enviando.value = false;
+                }
+              }, enabled: !_enviando.value)),
+          Obx(() => Text(
+                  '${translate('diag_logs_tip')}\n${translate('diag_ultimo_envio')}: ${_ultimo.value.isEmpty ? '-' : _ultimo.value}')
+              .marginOnly(left: _kContentHMargin, top: 8, bottom: 12)),
+        ],
       ]),
     );
   }
