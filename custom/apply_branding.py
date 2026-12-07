@@ -144,12 +144,20 @@ def main():
                  'pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = '
                  'RwLock::new(HashMap::from([("allow-auto-record-outgoing".to_owned(), "Y".to_owned())]));')
         print("Gravação automática das sessões de saída ligada e travada.")
-        # Codec padrão VP9 (o "auto" escolhia H.264 de hardware, que grava arquivos bem
-        # maiores). O FPS continua 30. Quem quiser pode trocar o codec na sessão.
+        # Codec: fica o "auto" do RustDesk (normalmente H.264 pela placa de vídeo). O VP9
+        # como padrão deixava o PC atendido travando, porque é ele que comprime a imagem e
+        # o VP9 é todo no processador. Gravação maior é reduzida pela recompactação.
+
+    if conn_type != "incoming":
+        # Padrões das sessões da Equipe (cada um ainda pode mudar por dispositivo):
+        # exibição "Escala adaptada" e qualidade "Melhor tempo de resposta".
         sub_once(cfg,
-                 r'self\.get_string\(key, "auto", vec!\["vp8", "vp9", "av1", "h264", "h265"\]\)',
-                 'self.get_string(key, "vp9", vec!["auto", "vp8", "av1", "h264", "h265"])')
-        print("Codec padrão da sessão: VP9.")
+                 r'keys::OPTION_VIEW_STYLE => self\.get_string\(key, "original", vec!\["adaptive"\]\)',
+                 'keys::OPTION_VIEW_STYLE => self.get_string(key, "adaptive", vec!["original"])')
+        sub_once(cfg,
+                 r'self\.get_string\(key, "balanced", vec!\["best", "low", "custom"\]\)',
+                 'self.get_string(key, "low", vec!["best", "balanced", "custom"])')
+        print("Sessões: Escala adaptada e Melhor tempo de resposta por padrão.")
 
     # A desinstalação grava stop-service = Y na configuração do usuário, que fica
     # no PC. Numa reinstalação o instalador lia esse Y e não criava o serviço

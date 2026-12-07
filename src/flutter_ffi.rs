@@ -1432,6 +1432,8 @@ pub fn main_clear_logs() -> i32 {
 pub fn main_iniciar_gravacoes() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::gravacoes::iniciar();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    crate::padroes_sessao::aplicar_uma_vez();
 }
 
 /// true se o ffmpeg foi instalado junto (sem ele não há recompactação).
