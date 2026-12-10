@@ -2795,7 +2795,18 @@ class _AboutState extends State<_About> {
       };
     }(), hasData: (data) {
       final license = data['license'].toString();
-      final version = data['version'].toString();
+      // Appelsoft: versão com o número do build (atualizacao.json ao lado do exe).
+      var version = data['version'].toString();
+      try {
+        final f = File(
+            '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}atualizacao.json');
+        if (f.existsSync()) {
+          final v = (jsonDecode(f.readAsStringSync())['versao'] ?? '')
+              .toString()
+              .trim();
+          if (v.isNotEmpty) version = v;
+        }
+      } catch (_) {}
       final buildDate = data['buildDate'].toString();
       final fingerprint = data['fingerprint'].toString();
       final myId = data['myId'].toString();

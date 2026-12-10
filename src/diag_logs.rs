@@ -42,6 +42,19 @@ pub fn iniciar() {
     });
 }
 
+/// Versão com o número do build (ex.: 1.5.3.41). Vem do atualizacao.json que o
+/// instalador grava ao lado do executável; sem ele, a versão base (1.5.3).
+pub fn versao_completa() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p.join("atualizacao.json")))
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v["versao"].as_str().map(|s| s.trim().to_owned()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::VERSION.to_owned())
+}
+
 /// Data/hora do último envio com sucesso (texto para a tela) ou vazio.
 pub fn ultimo_envio() -> String {
     ler_estado()
@@ -188,7 +201,7 @@ pub fn enviar(motivo: &str) -> String {
     let corpo = json!({
         "id": id,
         "maquina": crate::common::hostname(),
-        "versao": crate::VERSION,
+        "versao": versao_completa(),
         "plataforma": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         "motivo": motivo,
         "arquivos": arquivos,

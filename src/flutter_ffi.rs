@@ -1431,6 +1431,11 @@ pub fn main_clear_logs() -> i32 {
 /// Inicia a manutenção das gravações (recompactar e apagar antigas). Só a janela principal chama.
 pub fn main_iniciar_gravacoes() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    log::info!(
+        "Suporte Appelsoft: versão {}",
+        crate::diag_logs::versao_completa()
+    );
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::gravacoes::iniciar();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::padroes_sessao::aplicar_uma_vez();
