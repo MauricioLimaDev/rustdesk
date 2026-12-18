@@ -130,7 +130,10 @@ async fn start_hbbs_sync_async() {
                 let need_upload = (!info_uploaded.uploaded || info_uploaded.username.as_ref() != Some(&sys_username)) &&
                     info_uploaded.last_uploaded.map(|x| x.elapsed() >= UPLOAD_SYSINFO_TIMEOUT).unwrap_or(true);
                 if need_upload {
-                    v["version"] = json!(crate::VERSION);
+                    // Appelsoft: versão completa (1.5.3.N, gravada no binário pelo build) para o
+                    // painel mostrar em "Dispositivos" se cada máquina já atualizou.
+                    v["version"] = json!(crate::common::appelsoft_versao()
+                        .unwrap_or_else(|| crate::VERSION.to_owned()));
                     v["id"] = json!(id);
                     v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
                     let ab_name = Config::get_option(keys::OPTION_PRESET_ADDRESS_BOOK_NAME);
