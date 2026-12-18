@@ -2060,6 +2060,12 @@ pub mod sessions {
         static ref SESSIONS: RwLock<HashMap<(String, ConnType), FlutterSession>> = Default::default();
     }
 
+    /// Appelsoft: true se há algum acesso aberto nesta Equipe (a recompactação das
+    /// gravações espera, para não disputar CPU e placa de vídeo com a sessão).
+    pub fn tem_sessoes() -> bool {
+        !SESSIONS.read().unwrap().is_empty()
+    }
+
     #[inline]
     pub fn get_session_count(peer_id: String, conn_type: ConnType) -> usize {
         SESSIONS

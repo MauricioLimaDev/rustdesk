@@ -228,6 +228,12 @@ fn manutencao(falhas: &mut HashSet<PathBuf>) {
             registrar("Recompactação desligada nas configurações. Parando.");
             break;
         }
+        // Com acesso aberto, espera: num PC fraco o ffmpeg derruba o vídeo da sessão.
+        // Tenta de novo na próxima rodada (10 min).
+        if crate::flutter::sessions::tem_sessoes() {
+            registrar("Acesso em andamento: recompactação adiada até terminar.");
+            break;
+        }
         if em_uso(&p) {
             continue;
         }

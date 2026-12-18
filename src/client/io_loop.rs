@@ -1633,7 +1633,15 @@ impl<T: InvokeUiSession> Remote<T> {
                 msg.set_misc(misc);
                 // Send inline so a queued manual FPS update is applied after this decision.
                 allow_err!(peer.send(&msg).await);
-                log::info!("Set fps to {}", auto_fps);
+                // Appelsoft: fila e velocidade de decodificação ajudam a separar PC lento
+                // (decodifica pouco) de rede lenta (decodifica bem, mas chega em rajadas).
+                log::info!(
+                    "Set fps to {} (fila {}, decodifica {} fps, {})",
+                    auto_fps,
+                    max_queue_len,
+                    min_decode_fps,
+                    if direct { "direta" } else { "relay" }
+                );
                 self.last_auto_fps = Some(auto_fps);
             }
         }
@@ -1647,9 +1655,16 @@ impl<T: InvokeUiSession> Remote<T> {
                             && (ctl.refresh_times == 0 || ctl.last_refresh_instant.map(|t|t.elapsed().as_secs() > 10).unwrap_or(false)))
             {
                 // Refresh causes client set_display, left frames cause flickering.
+                let fila = video_queue.len();
                 drop(video_queue);
                 self.handler.refresh_video(*display as _);
-                log::info!("Refresh display {} to reduce delay", display);
+                log::info!(
+                    "Refresh display {} to reduce delay (fila {}, tolerável {}, decodifica {} fps)",
+                    display,
+                    fila,
+                    tolerable,
+                    (*thread.decode_fps.read().unwrap()).unwrap_or_default()
+                );
                 ctl.refresh_times += 1;
                 ctl.last_refresh_instant = Some(Instant::now());
             }
