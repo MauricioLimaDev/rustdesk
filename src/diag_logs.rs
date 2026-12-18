@@ -34,13 +34,58 @@ pub fn iniciar() {
         return;
     }
     std::thread::spawn(|| {
-        std::thread::sleep(ESPERA_INICIAL);
+        // Sinal de "abriu" com a versão, logo depois de conectar à API.
+        std::thread::sleep(Duration::from_secs(20));
+        log::info!("Diag: sinal ao abrir: {}", ping("abrir"));
+        std::thread::sleep(ESPERA_INICIAL.saturating_sub(Duration::from_secs(20)));
         loop {
+            log::info!("Diag: sinal periódico: {}", ping("periodico"));
             let r = enviar("automatico");
             log::info!("Diag: envio automático: {}", r);
             std::thread::sleep(INTERVALO);
         }
     });
+}
+
+/// Sinal leve para o Diagnóstico: só a versão em uso, a máquina e se está instalada.
+/// Não manda log. Vai ao abrir, a cada 15 minutos e ao fechar pela bandeja.
+pub fn ping(motivo: &str) -> String {
+    let token = LocalConfig::get_option("access_token");
+    if token.is_empty() {
+        return "sem login".to_owned();
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let id = crate::ipc::get_id();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let id = hbb_common::config::Config::get_id();
+    #[cfg(windows)]
+    let nao_instalada = !crate::platform::is_installed();
+    #[cfg(not(windows))]
+    let nao_instalada = false;
+    let corpo = json!({
+        "id": id,
+        "maquina": crate::common::hostname(),
+        "versao": versao_completa(),
+        "plataforma": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "motivo": motivo,
+        "nao_instalada": nao_instalada,
+    });
+    let url = crate::ui_interface::get_api_server() + "/api/diag/ping";
+    let header = "Authorization: Bearer ".to_owned() + &token;
+    match crate::post_request_sync(url, corpo.to_string(), &header) {
+        Ok(t) if t.contains("\"ok\"") => "ok".to_owned(),
+        Ok(t) => t.chars().take(120).collect(),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// Sinal ao fechar: no máximo 3 segundos, para não segurar o fechamento.
+pub fn ping_ao_fechar() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(ping("fechar"));
+    });
+    let _ = rx.recv_timeout(Duration::from_secs(3));
 }
 
 /// Versão com o número do build (ex.: 1.5.3.41). Vem do atualizacao.json que o

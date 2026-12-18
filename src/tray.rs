@@ -198,6 +198,11 @@ fn make_tray() -> hbb_common::ResultType<()> {
             #[cfg(windows)]
             if event.id == reiniciar_i.id() || event.id == fechar_i.id() {
                 let fechar = event.id == fechar_i.id();
+                // Equipe: avisa o Diagnóstico do painel que foi fechada (com a versão).
+                #[cfg(feature = "flutter")]
+                if fechar && !hbb_common::config::is_incoming_only() {
+                    crate::diag_logs::ping_ao_fechar();
+                }
                 encerrar_processos_do_usuario();
                 if fechar {
                     let _ = _tray_icon
