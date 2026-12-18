@@ -101,6 +101,8 @@ jobs:
         shell: bash
         run: |
           set -e
+          # A imagem do GitHub deixou de trazer o unzip no Git Bash (dez/2026).
+          command -v unzip >/dev/null 2>&1 || choco install unzip -y --no-progress
           python3 res/inline-sciter.py
           sed -i 's/branch = "dyn"/branch = "dyn_x86"/g' ./Cargo.toml
           cargo update -p sciter-rs --precise 674e07d3066ca9a92ced3816203ab6b652629d1e
