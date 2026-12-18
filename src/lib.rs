@@ -48,6 +48,8 @@ mod padroes_sessao;
 #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
 mod diag_logs;
 #[cfg(windows)]
+mod vigia_atualizador;
+#[cfg(windows)]
 mod servico;
 use common::*;
 mod auth_2fa;
