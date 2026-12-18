@@ -108,6 +108,17 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # A imagem windows-2022 do GitHub deixou de trazer o unzip no Git Bash (dez/2026):
+      # o flutter-action baixava o Flutter, não extraía e seguia com "success", e o
+      # passo seguinte falhava com "flutter não reconhecido".
+      - name: Garantir unzip (flutter-action)
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+          fi
+          unzip -v | head -1
+
       - name: Install flutter
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
