@@ -465,6 +465,13 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
             }
             return None;
+        } else if args[0] == "--versao-completa" {
+            // Appelsoft: versão de publicação deste binário (ex.: 1.5.3.43).
+            println!(
+                "{}",
+                crate::common::appelsoft_versao().unwrap_or_else(|| crate::VERSION.to_owned())
+            );
+            return None;
         } else if args[0] == "--get-id" {
             println!("{}", crate::ipc::get_id());
             return None;

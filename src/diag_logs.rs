@@ -45,6 +45,10 @@ pub fn iniciar() {
 /// Versão com o número do build (ex.: 1.5.3.41). Vem do atualizacao.json que o
 /// instalador grava ao lado do executável; sem ele, a versão base (1.5.3).
 pub fn versao_completa() -> String {
+    // Primeiro a versão gravada no próprio binário (é a que está rodando de fato).
+    if let Some(v) = crate::common::appelsoft_versao() {
+        return v;
+    }
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.join("atualizacao.json")))

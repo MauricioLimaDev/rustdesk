@@ -6,16 +6,21 @@
   O build (custom-windows.yml) coloca este script e o atualizacao.json dentro do
   instalador. A instalação copia os dois para a pasta do app (Program Files\<app>,
   onde só administradores escrevem) e roda "atualizar.ps1 -Registrar", que cria a
-  tarefa "<app> - Atualizador" (SYSTEM, a cada 4 horas e no boot).
+  tarefa "<app> - Atualizador" (SYSTEM, a cada hora e no boot).
   Não precisa de script de instalação à parte.
 
 .COMO FUNCIONA
-  1. atualizacao.json (ao lado deste script) diz a versão instalada e o canal:
+  1. Versão instalada de fato: a marca "APPELSOFT_VERSAO=x;" gravada no binário
+     (librustdesk.dll ou exe). Binário antigo, sem marca: vale o atualizacao.json,
+     que também diz o canal:
        {"versao": "1.5.3.42", "canal": "https://remoto.appelsoft.com.br/download/versao.json"}
   2. Lê o canal -> {versao, sha256, url}. Só aceita https://remoto.appelsoft.com.br.
-  3. Se a publicada for maior: baixa, confere o SHA-256 e roda --silent-install.
-     Hash divergente = nada é executado.
-  4. Não atualiza com sessão aberta (alguém acessando a máquina ou, na Equipe,
+  3. Se a publicada for maior: baixa, confere o SHA-256 e roda --silent-install,
+     com tempo máximo. Hash divergente = nada é executado.
+  4. Confere de verdade: a versão no binário tem de ser a publicada e o serviço tem
+     de responder o ID. Se não, tenta mais uma vez; se falhar de novo, registra o
+     erro e a próxima execução (1 hora) tenta outra vez.
+  5. Não atualiza com sessão aberta (alguém acessando a máquina ou, na Equipe,
      o técnico acessando outra). Tenta de novo na próxima execução.
 
   Log: C:\ProgramData\<app>\atualizador.log
@@ -105,27 +110,68 @@ function Set-PermissaoDisparo {
     }
 }
 
-function Register-Tarefa {
-    $argumentos = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
-    $existente = Get-ScheduledTask -TaskName $NomeTarefa -ErrorAction SilentlyContinue
-    if ($existente -and $existente.Actions.Count -eq 1 -and $existente.Actions[0].Arguments -eq $argumentos) {
-        # Já aponta para este script. Não mexe (a tarefa pode estar rodando a própria atualização).
+$ArgumentosTarefa = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+# Definição atual da tarefa: de hora em hora, no máximo 55 minutos por execução.
+$IntervaloTarefa = "PT1H"
+$LimiteTarefa    = "PT55M"
+
+# $true se a tarefa existe, roda este script e já está na definição atual.
+function Test-TarefaAtual {
+    $t = Get-ScheduledTask -TaskName $NomeTarefa -ErrorAction SilentlyContinue
+    if (-not $t -or $t.Actions.Count -ne 1 -or $t.Actions[0].Arguments -ne $ArgumentosTarefa) { return $false }
+    $repeticao = @($t.Triggers | ForEach-Object { $_.Repetition.Interval }) -contains $IntervaloTarefa
+    return ($repeticao -and $t.Settings.ExecutionTimeLimit -eq $LimiteTarefa)
+}
+
+# Tarefa criada por este script (PowerShell, Equipe). A do Cliente é criada pelo
+# schtasks na instalação e não é regravada por aqui.
+function Test-TarefaDestaScript {
+    $t = Get-ScheduledTask -TaskName $NomeTarefa -ErrorAction SilentlyContinue
+    return ($t -and $t.Actions.Count -eq 1 -and $t.Actions[0].Arguments -match '-ExecutionPolicy Bypass')
+}
+
+function Register-Tarefa([switch]$MesmoRodando) {
+    if (Test-TarefaAtual) {
         Set-PermissaoDisparo
         return
     }
-    $acao = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $argumentos
-    # A cada 4 horas (com até 30 min sorteados por máquina) e 10 a 30 min depois do boot.
-    $periodico = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddHours(8) `
-        -RepetitionInterval (New-TimeSpan -Hours 4) -RandomDelay (New-TimeSpan -Minutes 30)
+    $existente = Get-ScheduledTask -TaskName $NomeTarefa -ErrorAction SilentlyContinue
+    if (-not $MesmoRodando -and $existente -and $existente.State -eq 'Running') {
+        # Regravar a tarefa enquanto ela roda interrompe a própria atualização.
+        # A execução normal regrava no fim (Update-TarefaNoFim).
+        Write-Log "Tarefa em execução: nova definição (de hora em hora) fica para o fim da execução."
+        Set-PermissaoDisparo
+        return
+    }
+    $acao = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $ArgumentosTarefa
+    # De hora em hora (com até 10 min sorteados por máquina) e 5 a 15 min depois do boot.
+    $periodico = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddHours(6) `
+        -RepetitionInterval (New-TimeSpan -Hours 1) -RandomDelay (New-TimeSpan -Minutes 10)
+    # Sem duração = repete sem fim.
+    $periodico.Repetition.Duration = ""
     $boot = New-ScheduledTaskTrigger -AtStartup
-    $boot.Delay = "PT{0}M" -f (Get-Random -Minimum 10 -Maximum 31)
+    $boot.Delay = "PT{0}M" -f (Get-Random -Minimum 5 -Maximum 16)
     $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+        -ExecutionTimeLimit (New-TimeSpan -Minutes 55) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $NomeTarefa -Action $acao -Trigger @($periodico, $boot) -Settings $config `
         -Principal $principal -Description "Atualiza o $NomeApp a partir de https://$Dominio (confere SHA-256)." -Force | Out-Null
-    Write-Log "Tarefa '$NomeTarefa' registrada."
+    Write-Log "Tarefa '$NomeTarefa' registrada (de hora em hora e no boot)."
     Set-PermissaoDisparo
+}
+
+# Último passo de toda execução normal: se a tarefa (da Equipe) ainda está na
+# definição antiga (4 em 4 horas), regrava. Se isso encerrar esta execução, tudo
+# já foi feito.
+function Update-TarefaNoFim {
+    try {
+        if ((Test-TarefaDestaScript) -and -not (Test-TarefaAtual)) {
+            Write-Log "Atualizando a tarefa para rodar de hora em hora."
+            Register-Tarefa -MesmoRodando
+        }
+    } catch {
+        Write-Log "Não regravou a tarefa: $($_.Exception.Message)"
+    }
 }
 
 function Test-SessaoAberta {
@@ -145,24 +191,117 @@ function Test-SessaoAberta {
     return $false
 }
 
-try {
-    New-Item -ItemType Directory -Path $Dados -Force | Out-Null
-    Set-AclSomenteAdmins $Dados
-
-    if ($Registrar) {
-        Register-Tarefa
-        exit 0
+# Versão gravada no binário ("APPELSOFT_VERSAO=1.5.3.43;"), lida sem executar nada.
+# Flutter: o código fica no librustdesk.dll; Sciter (32 bits): no próprio exe.
+# $null = binário antigo, de antes da marca.
+function Get-VersaoBinario {
+    $marca = [Text.Encoding]::ASCII.GetBytes("APPELSOFT_VERSAO=")
+    foreach ($arq in @((Join-Path $PastaApp "librustdesk.dll"), $Exe)) {
+        if (-not (Test-Path $arq)) { continue }
+        try {
+            $fs = [IO.File]::Open($arq, 'Open', 'Read', 'ReadWrite, Delete')
+            try {
+                $bytes = New-Object byte[] $fs.Length
+                $lido = 0
+                while ($lido -lt $bytes.Length) {
+                    $n = $fs.Read($bytes, $lido, $bytes.Length - $lido)
+                    if ($n -le 0) { break }
+                    $lido += $n
+                }
+            } finally { $fs.Dispose() }
+            # Latin1 mantém 1 caractere por byte: a posição do texto é a do arquivo.
+            $texto = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+            $m = [regex]::Match($texto, 'APPELSOFT_VERSAO=(\d+(\.\d+){1,3});')
+            # 0.0.0.0 = build local, sem número de publicação.
+            if ($m.Success -and $m.Groups[1].Value -ne "0.0.0.0") { return [version]$m.Groups[1].Value }
+        } catch {}
     }
-    # Instalações que registraram a tarefa antes da permissão de disparo ganham ela aqui.
-    Set-PermissaoDisparo
+    return $null
+}
 
-    if (-not (Test-Path $Exe))       { Write-Log "Não instalado ($Exe). Nada a fazer."; exit 0 }
-    if (-not (Test-Path $ArqConfig)) { Write-Log "Sem $ArqConfig. Nada a fazer."; exit 0 }
+# Roda o exe com argumentos, espera no máximo $Segundos e devolve a saída.
+# Se passar do tempo, encerra o processo (nunca fica preso).
+function Invoke-ExeComTempo([string]$Argumentos, [int]$Segundos = 30) {
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $Exe
+        $psi.Arguments = $Argumentos
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $p = [Diagnostics.Process]::Start($psi)
+        $leitura = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit($Segundos * 1000)) {
+            & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+            return ""
+        }
+        return ([string]$leitura.Result).Trim()
+    } catch {
+        return ""
+    }
+}
+
+# Versão instalada: a do binário; sem marca (versão antiga), a do atualizacao.json.
+function Get-VersaoInstalada {
+    $bin = Get-VersaoBinario
+    $json = $null
+    try { $json = ConvertTo-Versao ([string](Get-Content $ArqConfig -Raw | ConvertFrom-Json).versao) } catch {}
+    if ($bin -and $json -and $bin -ne $json) {
+        Write-Log "Atenção: binário na versão $bin, mas atualizacao.json diz $json. Vale a do binário."
+    }
+    if ($bin) { return $bin }
+    return $json
+}
+
+# Instala e confere. Devolve $null se deu certo, ou o motivo da falha.
+function Install-Versao([string]$Arquivo, [version]$VersaoPub) {
+    Write-Log "Instalando com --silent-install ..."
+    # Espera só o instalador (não os programas que ele abre), com tempo máximo.
+    # Antes: Start-Process -Wait esperava também o app aberto pelo instalador e
+    # o atualizador ficava preso para sempre.
+    $p = Start-Process -FilePath $Arquivo -ArgumentList "--silent-install" -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit($TempoInstalacaoMin * 60 * 1000)) {
+        & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+        return "o instalador não terminou em $TempoInstalacaoMin minutos (encerrado)"
+    }
+
+    # O pacote extrai e chama o instalador interno, que pode seguir depois de o
+    # pacote sair. Confere a versão no binário e o ID do serviço por até 8 minutos.
+    $limite = (Get-Date).AddMinutes(8)
+    $versaoNova = $null
+    $id = ""
+    do {
+        Start-Sleep -Seconds 10
+        $versaoNova = Get-VersaoBinario
+        if (-not $versaoNova) {
+            try { $versaoNova = ConvertTo-Versao ([string](Get-Content $ArqConfig -Raw | ConvertFrom-Json).versao) } catch { $versaoNova = $null }
+        }
+        if ($versaoNova -and $versaoNova -ge $VersaoPub) {
+            $id = Invoke-ExeComTempo "--get-id" 30
+        }
+    } while ((-not $versaoNova -or $versaoNova -lt $VersaoPub -or [string]::IsNullOrWhiteSpace($id)) -and (Get-Date) -lt $limite)
+
+    if (-not $versaoNova -or $versaoNova -lt $VersaoPub) {
+        return "depois da instalação a versão continua $versaoNova (esperada $VersaoPub)"
+    }
+    if ([string]::IsNullOrWhiteSpace($id)) {
+        return "versão $versaoNova instalada, mas o serviço não respondeu o ID"
+    }
+    Write-Log "Conferido: versão $versaoNova no binário, serviço respondeu o ID $id."
+    return $null
+}
+
+$TempoInstalacaoMin = 10
+$Tentativas = 2
+
+function Invoke-Atualizacao {
+    if (-not (Test-Path $Exe))       { Write-Log "Não instalado ($Exe). Nada a fazer."; return }
+    if (-not (Test-Path $ArqConfig)) { Write-Log "Sem $ArqConfig. Nada a fazer."; return }
 
     $config = Get-Content $ArqConfig -Raw | ConvertFrom-Json
-    $versaoInst = ConvertTo-Versao ([string]$config.versao)
     $canal = [string]$config.canal
     if (-not (Test-UrlPermitida $canal)) { throw "Canal recusado (só https://$Dominio): '$canal'" }
+    $versaoInst = Get-VersaoInstalada
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -179,13 +318,13 @@ try {
     # 2. Comparação
     if (-not $Forcar -and $versaoInst -and $versaoPub -le $versaoInst) {
         Write-Log "Em dia. Instalada $versaoInst, publicada $versaoPub."
-        exit 0
+        return
     }
     Write-Log "Atualização disponível: instalada $versaoInst -> publicada $versaoPub."
 
     if (Test-SessaoAberta) {
-        Write-Log "Há sessão de acesso aberta. Adiado para a próxima execução."
-        exit 0
+        Write-Log "Há sessão de acesso aberta. Adiado para a próxima execução (1 hora)."
+        return
     }
 
     # 3. Download (pasta protegida)
@@ -206,35 +345,43 @@ try {
     }
     Write-Log "SHA-256 conferido."
 
-    if (Test-SessaoAberta) {
-        Write-Log "Sessão aberta durante o download. Adiado."
+    # 5. Instalação silenciosa por cima (mantém ID, senha e login), com conferência
+    #    e nova tentativa.
+    for ($t = 1; $t -le $Tentativas; $t++) {
+        if (Test-SessaoAberta) {
+            Write-Log "Sessão aberta antes de instalar. Adiado para a próxima execução (1 hora)."
+            return
+        }
+        $falha = Install-Versao $arquivo $versaoPub
+        if (-not $falha) {
+            Remove-Item $Download -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Log "Atualizado para $versaoPub (tentativa $t de $Tentativas)."
+            return
+        }
+        Write-Log "Tentativa $t de ${Tentativas} falhou: $falha."
+        if ($t -lt $Tentativas) { Start-Sleep -Seconds 60 }
+    }
+    throw "Não concluiu a atualização para $versaoPub depois de $Tentativas tentativas. Tenta de novo na próxima execução (1 hora)."
+}
+
+try {
+    New-Item -ItemType Directory -Path $Dados -Force | Out-Null
+    Set-AclSomenteAdmins $Dados
+
+    if ($Registrar) {
+        Register-Tarefa
         exit 0
     }
+    # Instalações que registraram a tarefa antes da permissão de disparo ganham ela aqui.
+    Set-PermissaoDisparo
 
-    # 5. Instalação silenciosa por cima (mantém ID, senha e login)
-    Write-Log "Instalando com --silent-install ..."
-    Start-Process -FilePath $arquivo -ArgumentList "--silent-install" -Wait -WindowStyle Hidden
-
-    # O pacote extrai e chama o instalador interno; espera o atualizacao.json novo e o ID.
-    $limite = (Get-Date).AddMinutes(5)
-    $id = ""
-    $versaoNova = $null
-    do {
-        Start-Sleep -Seconds 5
-        try { $versaoNova = ConvertTo-Versao ([string](Get-Content $ArqConfig -Raw | ConvertFrom-Json).versao) } catch { $versaoNova = $null }
-        if ($versaoNova -and $versaoNova -ge $versaoPub) {
-            try { $id = (& $Exe --get-id | Out-String).Trim() } catch { $id = "" }
-        }
-    } while ((-not $versaoNova -or $versaoNova -lt $versaoPub -or [string]::IsNullOrWhiteSpace($id)) -and (Get-Date) -lt $limite)
-
-    if (-not $versaoNova -or $versaoNova -lt $versaoPub) { throw "A versão nova não foi instalada em 5 minutos." }
-    if ([string]::IsNullOrWhiteSpace($id)) { throw "Instalado, mas o serviço não respondeu o ID em 5 minutos." }
-
-    Remove-Item $Download -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Log "Atualizado para $versaoNova. ID $id."
-    exit 0
+    Invoke-Atualizacao
+    $codigo = 0
 }
 catch {
     Write-Log "ERRO: $($_.Exception.Message)"
-    exit 1
+    $codigo = 1
 }
+# Por último: tarefa antiga (4 em 4 horas) passa para de hora em hora.
+if (-not $Registrar) { Update-TarefaNoFim }
+exit $codigo

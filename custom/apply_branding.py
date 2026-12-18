@@ -183,12 +183,12 @@ def main():
         # Cliente: sem PowerShell na instalação (PowerShell oculto com Bypass criando
         # tarefa SYSTEM é o padrão que o Defender marca como Behavior:Win32/Persistence).
         # A tarefa é criada pelo schtasks nativo, só se ainda não existir (não regrava a
-        # tarefa que pode estar rodando a própria atualização), a cada 4 horas, e roda o
+        # tarefa que pode estar rodando a própria atualização), de hora em hora, e roda o
         # script com RemoteSigned, sem janela oculta. A desinstalação apaga a tarefa.
         bat = ('schtasks /query /tn "{app_name} - Atualizador" >nul 2>&1\n'
                'if errorlevel 1 if exist "{path}\\atualizar.ps1" '
                'schtasks /create /tn "{app_name} - Atualizador" /ru SYSTEM /rl HIGHEST '
-               '/sc HOURLY /mo 4 /f /tr "\\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\\" '
+               '/sc HOURLY /mo 1 /f /tr "\\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\\" '
                '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \\"{path}\\atualizar.ps1\\""')
         rust_lit = bat.replace("\\", "\\\\").replace('"', '\\"')
         sub_once(ROOT / "src/platform/windows.rs",

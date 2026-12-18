@@ -950,6 +950,26 @@ pub fn whoami_hostname() -> String {
     hostname
 }
 
+/// Appelsoft: marca com a versao de publicacao (1.5.3.<build>) gravada no binario.
+/// O atualizador (custom/atualizar.ps1) procura "APPELSOFT_VERSAO=...;" no
+/// librustdesk.dll / exe para saber a versao instalada de fato, sem executar nada.
+#[used]
+pub static APPELSOFT_MARCA_VERSAO: &str =
+    concat!("APPELSOFT_VERSAO=", env!("APPELSOFT_VERSAO"), ";");
+
+/// Versao de publicacao deste binario (ex.: 1.5.3.43), ou None em build local.
+pub fn appelsoft_versao() -> Option<String> {
+    let marca = std::hint::black_box(APPELSOFT_MARCA_VERSAO);
+    let v = marca
+        .trim_start_matches("APPELSOFT_VERSAO=")
+        .trim_end_matches(';');
+    if v.is_empty() || v == "0.0.0.0" {
+        None
+    } else {
+        Some(v.to_owned())
+    }
+}
+
 #[inline]
 pub fn hostname() -> String {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

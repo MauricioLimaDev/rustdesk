@@ -92,6 +92,13 @@ fn install_android_deps() {
 
 fn main() {
     hbb_common::gen_version();
+    // Appelsoft: versão de publicação (1.5.3.<build>) gravada no binário, para o
+    // atualizador conferir o que está instalado de fato (common.rs APPELSOFT_MARCA_VERSAO).
+    println!(
+        "cargo:rustc-env=APPELSOFT_VERSAO={}",
+        std::env::var("VERSAO_PUB").unwrap_or_else(|_| "0.0.0.0".to_owned())
+    );
+    println!("cargo:rerun-if-env-changed=VERSAO_PUB");
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();
