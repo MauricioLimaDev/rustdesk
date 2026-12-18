@@ -5,7 +5,7 @@
 // - Manual: botão "Enviar logs agora" na aba Logs.
 // - Só envia o que ainda não foi enviado: guarda, por arquivo, até que byte já foi
 //   (diag-envio.json na pasta de logs). Arquivo novo vai inteiro, com limite.
-// - Precisa do login da Equipe na API (access_token). Sem login, não envia nada.
+// - Com login na Equipe vai pela conta; sem login, a API confere o ID e o UUID do dispositivo.
 use hbb_common::{config::LocalConfig, log};
 use serde_json::{json, Map, Value};
 use std::{
@@ -47,13 +47,21 @@ pub fn iniciar() {
     });
 }
 
+/// Rota e cabeçalho do envio. Com login na Equipe: rota da conta (Bearer). Sem login:
+/// rota "-dispositivo", em que a API confere o ID e o UUID deste dispositivo.
+fn destino(rota: &str) -> (String, String) {
+    let api = crate::ui_interface::get_api_server();
+    let token = LocalConfig::get_option("access_token");
+    if token.is_empty() {
+        (format!("{}/api/diag/{}-dispositivo", api, rota), "X-Appelsoft: 1".to_owned())
+    } else {
+        (format!("{}/api/diag/{}", api, rota), "Authorization: Bearer ".to_owned() + &token)
+    }
+}
+
 /// Sinal leve para o Diagnóstico: só a versão em uso, a máquina e se está instalada.
 /// Não manda log. Vai ao abrir, a cada 15 minutos e ao fechar pela bandeja.
 pub fn ping(motivo: &str) -> String {
-    let token = LocalConfig::get_option("access_token");
-    if token.is_empty() {
-        return "sem login".to_owned();
-    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let id = crate::ipc::get_id();
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -68,10 +76,10 @@ pub fn ping(motivo: &str) -> String {
         "versao": versao_completa(),
         "plataforma": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         "motivo": motivo,
+        "uuid": crate::encode64(hbb_common::get_uuid()),
         "nao_instalada": nao_instalada,
     });
-    let url = crate::ui_interface::get_api_server() + "/api/diag/ping";
-    let header = "Authorization: Bearer ".to_owned() + &token;
+    let (url, header) = destino("ping");
     match crate::post_request_sync(url, corpo.to_string(), &header) {
         Ok(t) if t.contains("\"ok\"") => "ok".to_owned(),
         Ok(t) => t.chars().take(120).collect(),
@@ -203,10 +211,6 @@ pub fn enviar(motivo: &str) -> String {
         Ok(t) => t,
         Err(_) => return "Já existe um envio em andamento.".to_owned(),
     };
-    let token = LocalConfig::get_option("access_token");
-    if token.is_empty() {
-        return "Faça login na conta da Equipe para enviar os logs.".to_owned();
-    }
     let raiz = pasta();
     let mut estado = ler_estado();
     let mut enviados = estado
@@ -313,10 +317,10 @@ pub fn enviar(motivo: &str) -> String {
         "versao": versao_completa(),
         "plataforma": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         "motivo": motivo,
+        "uuid": crate::encode64(hbb_common::get_uuid()),
         "arquivos": arquivos,
     });
-    let url = crate::ui_interface::get_api_server() + "/api/diag/logs";
-    let header = "Authorization: Bearer ".to_owned() + &token;
+    let (url, header) = destino("logs");
     match crate::post_request_sync(url, corpo.to_string(), &header) {
         Ok(texto) => {
             let r: Value = serde_json::from_str(&texto).unwrap_or(Value::Null);
