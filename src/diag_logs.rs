@@ -1,6 +1,7 @@
 // Envio dos logs da Equipe para a API (tela "Diagnóstico" do painel).
 //
-// - Automático: 2 minutos depois de abrir a Equipe e depois a cada hora.
+// - Automático: 2 minutos depois de abrir a Equipe e depois a cada 15 minutos.
+// - Vai também o log do atualizador automático (C:\ProgramData\<app>\atualizador.log).
 // - Manual: botão "Enviar logs agora" na aba Logs.
 // - Só envia o que ainda não foi enviado: guarda, por arquivo, até que byte já foi
 //   (diag-envio.json na pasta de logs). Arquivo novo vai inteiro, com limite.
@@ -17,7 +18,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const INTERVALO: Duration = Duration::from_secs(60 * 60);
+const INTERVALO: Duration = Duration::from_secs(15 * 60);
 const ESPERA_INICIAL: Duration = Duration::from_secs(120);
 const MAX_POR_ARQUIVO: u64 = 1024 * 1024;
 const MAX_TOTAL: usize = 6 * 1024 * 1024;
@@ -131,6 +132,17 @@ pub fn enviar(motivo: &str) -> String {
     let primeiro = enviados.is_empty();
     let mut logs = Vec::new();
     listar_logs(&raiz, &mut logs);
+    // Log do atualizador automático (tarefa SYSTEM): C:\ProgramData\<app>\atualizador.log.
+    // Usuários têm leitura nessa pasta (atualizar.ps1, Set-AclSomenteAdmins).
+    #[cfg(windows)]
+    if let Ok(pd) = std::env::var("ProgramData") {
+        let p = PathBuf::from(pd)
+            .join(crate::get_app_name())
+            .join("atualizador.log");
+        if let Ok(m) = std::fs::metadata(&p) {
+            logs.push((p, m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+        }
+    }
     logs.sort_by(|a, b| a.2.cmp(&b.2));
 
     // Rotação: o _rCURRENT.log vira _r<data>.log e começa vazio. Se o CURRENT encolheu,
@@ -166,7 +178,12 @@ pub fn enviar(motivo: &str) -> String {
     // Mais recentes primeiro, para caber o que importa dentro do limite total.
     for (p, tam, modif) in logs.iter().rev() {
         let chave = p.to_string_lossy().to_string();
-        let ja = enviados.get(&chave).and_then(|v| v.as_u64()).unwrap_or(0);
+        let mut ja = enviados.get(&chave).and_then(|v| v.as_u64()).unwrap_or(0);
+        if *tam < ja {
+            // Encolheu: foi recriado (ex.: atualizador.log passa para .old ao chegar
+            // a 1 MB). Manda o novo desde o começo.
+            ja = 0;
+        }
         if primeiro && *modif < limite_primeiro {
             novos.insert(chave, json!(*tam));
             continue;

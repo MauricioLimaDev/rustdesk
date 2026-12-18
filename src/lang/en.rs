@@ -6,7 +6,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("reiniciar_servico_iniciado", "Restarting the service. Please wait a few seconds."),
         ("reiniciar_servico_cancelado", "Could not restart: administrator permission is required."),
         ("enviar_logs_diag", "Send logs now"),
-        ("diag_logs_tip", "Logs are sent to the server every hour for the panel's Diagnostics page. The button sends right away whatever is still pending."),
+        ("diag_logs_tip", "Logs are sent to the server every 15 minutes for the panel's Diagnostics page. The button sends right away whatever is still pending."),
         ("diag_ultimo_envio", "Last upload"),
         ("View note", "View note"),
         ("Copy", "Copy"),
