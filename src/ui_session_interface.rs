@@ -1933,6 +1933,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                 target_bitrate: Some(t.target_bitrate as _),
                 ..Default::default()
             });
+            registrar_qualidade(t.last_delay as u32, t.target_bitrate as u32);
             handle_test_delay(t, peer).await;
         }
     }
@@ -1957,6 +1958,31 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                 .collect();
         };
     }
+}
+
+/// Appelsoft: grava no log o atraso da rede (ida e volta medido pelo RustDesk) e o
+/// bitrate alvo. A cada 60 s em condição normal; com atraso >= 300 ms, a cada 5 s.
+/// Junto com "Set fps"/"Refresh display" separa rede lenta de PC lento.
+fn registrar_qualidade(atraso_ms: u32, bitrate_alvo: u32) {
+    static ULTIMO: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let intervalo = if atraso_ms >= 300 { 5 } else { 60 };
+    let mut ultimo = match ULTIMO.lock() {
+        Ok(u) => u,
+        Err(_) => return,
+    };
+    if ultimo
+        .map(|u| u.elapsed().as_secs() < intervalo)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    *ultimo = Some(std::time::Instant::now());
+    log::info!(
+        "Qualidade: atraso {} ms, bitrate alvo {} kbps{}",
+        atraso_ms,
+        bitrate_alvo,
+        if atraso_ms >= 300 { " (ATRASO ALTO)" } else { "" }
+    );
 }
 
 impl<T: InvokeUiSession> Session<T> {

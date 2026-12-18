@@ -103,6 +103,45 @@ fn listar_logs(dir: &Path, saida: &mut Vec<(PathBuf, u64, SystemTime)>) {
     }
 }
 
+/// Processador, memória total e livre, uso de CPU agora, sistema operacional e
+/// versão do app. Vai como "_pc.txt" em cada envio.
+fn resumo_pc() -> String {
+    use hbb_common::sysinfo::System;
+    let mut s = System::new();
+    s.refresh_memory();
+    s.refresh_cpu();
+    std::thread::sleep(Duration::from_millis(500));
+    s.refresh_cpu();
+    let cpus = s.cpus();
+    let uso = if cpus.is_empty() {
+        0.0
+    } else {
+        cpus.iter().map(|c| c.cpu_usage() as f64).sum::<f64>() / cpus.len() as f64
+    };
+    let gb = |b: u64| b as f64 / 1024.0 / 1024.0 / 1024.0;
+    #[cfg(windows)]
+    let instalacao = if crate::platform::is_installed() {
+        "instalada".to_owned()
+    } else {
+        format!(
+            "NÃO INSTALADA (rodando de {:?}; sem serviço e sem atualização automática)",
+            std::env::current_exe().unwrap_or_default()
+        )
+    };
+    #[cfg(not(windows))]
+    let instalacao = "-".to_owned();
+    format!(
+        "Instalação: {}\nVersão: {}\nMemória: {:.1} GB livre de {:.1} GB\nCPU agora: {:.0}% ({} núcleos)\nSistema: {}\n",
+        instalacao,
+        versao_completa(),
+        gb(s.available_memory()),
+        gb(s.total_memory()),
+        uso,
+        cpus.len(),
+        crate::common::get_sysinfo()
+    )
+}
+
 fn ler_trecho(p: &Path, inicio: u64, fim: u64) -> String {
     let mut buf = Vec::new();
     if let Ok(mut f) = std::fs::File::open(p) {
@@ -136,12 +175,14 @@ pub fn enviar(motivo: &str) -> String {
     // Usuários têm leitura nessa pasta (atualizar.ps1, Set-AclSomenteAdmins).
     #[cfg(windows)]
     if let Ok(pd) = std::env::var("ProgramData") {
-        let p = PathBuf::from(pd)
-            .join(crate::get_app_name())
-            .join("atualizador.log");
+        let dados = PathBuf::from(pd).join(crate::get_app_name());
+        let p = dados.join("atualizador.log");
         if let Ok(m) = std::fs::metadata(&p) {
             logs.push((p, m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
         }
+        // Logs do serviço do Windows (roda como SYSTEM, numa pasta que o usuário não
+        // lê). O atualizador (SYSTEM) copia para cá a cada execução.
+        listar_logs(&dados.join("servico"), &mut logs);
     }
     logs.sort_by(|a, b| a.2.cmp(&b.2));
 
@@ -215,6 +256,8 @@ pub fn enviar(motivo: &str) -> String {
     if arquivos.is_empty() && motivo != "manual" {
         return "Nada novo para enviar.".to_owned();
     }
+    // Retrato do PC no momento do envio (memória livre e uso de CPU mudam muito).
+    arquivos.push(json!({ "nome": "_pc.txt", "inicio": 0, "conteudo": resumo_pc() }));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let id = crate::ipc::get_id();
     #[cfg(any(target_os = "android", target_os = "ios"))]

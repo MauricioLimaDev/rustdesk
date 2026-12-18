@@ -364,6 +364,41 @@ function Invoke-Atualizacao {
     throw "Não concluiu a atualização para $versaoPub depois de $Tentativas tentativas. Tenta de novo na próxima execução (1 hora)."
 }
 
+# Equipe: copia os logs do serviço do Windows (que roda como SYSTEM e grava numa
+# pasta que o usuário não lê) para C:\ProgramData\<app>\servico. A Equipe envia
+# essa pasta para o Diagnóstico do painel. Só os últimos 3 dias; arquivo com
+# prefixo "servico-<pasta>-" para não confundir com os logs do usuário.
+function Copy-LogsServico {
+    if ($NomeApp -notmatch 'Equipe') { return }
+    $origem = Join-Path $env:SystemRoot "System32\config\systemprofile\AppData\Roaming\$NomeApp\log"
+    $destino = Join-Path $Dados "servico"
+    if (-not (Test-Path $origem)) { return }
+    $limite = (Get-Date).AddDays(-3)
+    New-Item -ItemType Directory -Path $destino -Force | Out-Null
+    foreach ($f in Get-ChildItem $origem -Recurse -File -Filter *.log -ErrorAction SilentlyContinue) {
+        if ($f.LastWriteTime -lt $limite -or $f.Length -gt 20MB) { continue }
+        $sub = Split-Path (Split-Path $f.FullName -Parent) -Leaf
+        if ($f.DirectoryName -eq $origem) { $sub = "raiz" }
+        $pasta = Join-Path $destino $sub
+        New-Item -ItemType Directory -Path $pasta -Force | Out-Null
+        $alvo = Join-Path $pasta ("servico-$sub-" + $f.Name)
+        $copia = Get-Item $alvo -ErrorAction SilentlyContinue
+        if ($copia -and $copia.Length -eq $f.Length -and $copia.LastWriteTime -ge $f.LastWriteTime) { continue }
+        try {
+            # O serviço mantém o arquivo aberto: lê com compartilhamento.
+            $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+            try {
+                $out = [IO.File]::Create($alvo)
+                try { $fs.CopyTo($out) } finally { $out.Dispose() }
+            } finally { $fs.Dispose() }
+            (Get-Item $alvo).LastWriteTime = $f.LastWriteTime
+        } catch {}
+    }
+    foreach ($c in Get-ChildItem $destino -Recurse -File -ErrorAction SilentlyContinue) {
+        if ($c.LastWriteTime -lt $limite) { Remove-Item $c.FullName -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $Dados -Force | Out-Null
     Set-AclSomenteAdmins $Dados
@@ -374,6 +409,8 @@ try {
     }
     # Instalações que registraram a tarefa antes da permissão de disparo ganham ela aqui.
     Set-PermissaoDisparo
+
+    try { Copy-LogsServico } catch { Write-Log "Não copiou os logs do serviço: $($_.Exception.Message)" }
 
     Invoke-Atualizacao
     $codigo = 0

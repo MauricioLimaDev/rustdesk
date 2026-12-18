@@ -1435,6 +1435,14 @@ pub fn main_iniciar_gravacoes() {
         "Suporte Appelsoft: versão {}",
         crate::diag_logs::versao_completa()
     );
+    #[cfg(windows)]
+    if !crate::platform::is_installed() {
+        // Sem instalar: sem serviço e sem atualização automática (aviso no Diagnóstico).
+        log::warn!(
+            "Suporte Appelsoft NÃO INSTALADO: rodando de {:?}; sem serviço e sem atualização automática",
+            std::env::current_exe().unwrap_or_default()
+        );
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::gravacoes::iniciar();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
