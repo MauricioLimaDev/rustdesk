@@ -19,6 +19,7 @@ use std::{
 };
 
 const INTERVALO: Duration = Duration::from_secs(15 * 60);
+const INTERVALO_SINAL: Duration = Duration::from_secs(10 * 60);
 const ESPERA_INICIAL: Duration = Duration::from_secs(120);
 const MAX_POR_ARQUIVO: u64 = 1024 * 1024;
 const MAX_TOTAL: usize = 6 * 1024 * 1024;
@@ -33,13 +34,21 @@ pub fn iniciar() {
     if INICIADO.swap(true, Ordering::SeqCst) {
         return;
     }
+    // Sinal com a versão (healthcheck): 20 s depois de abrir e a cada 10 minutos.
     std::thread::spawn(|| {
-        // Sinal de "abriu" com a versão, logo depois de conectar à API.
         std::thread::sleep(Duration::from_secs(20));
         log::info!("Diag: sinal ao abrir: {}", ping("abrir"));
-        std::thread::sleep(ESPERA_INICIAL.saturating_sub(Duration::from_secs(20)));
         loop {
-            log::info!("Diag: sinal periódico: {}", ping("periodico"));
+            std::thread::sleep(INTERVALO_SINAL);
+            let r = ping("periodico");
+            if r != "ok" {
+                log::info!("Diag: sinal periódico: {}", r);
+            }
+        }
+    });
+    std::thread::spawn(|| {
+        std::thread::sleep(ESPERA_INICIAL);
+        loop {
             let r = enviar("automatico");
             log::info!("Diag: envio automático: {}", r);
             std::thread::sleep(INTERVALO);
